@@ -81,3 +81,6 @@ figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; bord
 figcaption { font-family: var(--sans); font-size: 0.78rem; color: var(--muted); text-align: center; margin-top: 0.6rem; }
 .cmd-note { font-family: var(--sans); font-size: 0.78rem; color: var(--muted); margin-top: -0.6rem; }
 hr { border: 0; border-top: 1px solid var(--rule); margin: 3rem 0; }
+
+.views { margin: 1.4rem 0 -1.6rem; line-height: 0; }
+.views img { height: 20px; }
