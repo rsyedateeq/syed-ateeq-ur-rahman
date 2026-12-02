@@ -1,0 +1,4 @@
+# private: masking scripts contain internal names
+tools/
+README.md
+*.ps1

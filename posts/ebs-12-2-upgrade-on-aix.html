@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX</title>
+<meta name="description" content="A screen-by-screen account of taking EBS from 12.0/12.1 to 12.2.7 on AIX: every Rapid Install screen, the pre-install checks that failed and how I fixed them, ETCC, adop and the Secure Configuration Console.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html">Syed Ateeq Ur Rahman<span>.</span></a>
+  <nav><a href="../index.html">Posts</a><a href="../about.html">About</a></nav>
+</div></header>
+
+<main class="wrap">
+<article>
+  <div class="meta">EBS 12.2 series · Part 1 · 25 min read</div>
+  <h1>How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX</h1>
+  <p class="dek">Every screen, every failed check, and the commands that got me past them.</p>
+  <span class="tag">EBS 12.2</span><span class="tag">AIX</span><span class="tag">RAC</span><span class="tag">Rapid Install</span><span class="tag">ETCC</span><span class="tag">adop</span>
+
+  <p>I've done the 12.2 upgrade more than once, on IBM AIX, coming from 12.0.x. The database was a two-node RAC. Throughout, I kept a OneNote page open and pasted in every screen and every command as I went. This post is that page, cleaned up.</p>
+
+  <p>It's long because the upgrade is long. If you're about to do one, I hope seeing the real screens, including the red crosses, saves you a few hours.</p>
+
+  <p>A note on the screenshots: they're from my own runs. I've replaced host names, paths and users with generic ones (<code>ebsdb01</code>, <code>ebsapp01</code>, <code>/u01/EBS</code>, <code>EBSDB</code>), so if a font looks slightly off in a field, that's why. And the patch numbers are the ones I used at the time, so check for newer ones before you download anything.</p>
+
+  <h2>The notes I kept open the whole time</h2>
+  <ul>
+    <li><strong>Doc ID 1330703.1</strong>: Installation and Upgrade Notes for 12.2 on IBM AIX</li>
+    <li><strong>Doc ID 1349240.1</strong>: Database Preparation Guidelines for the 12.2 upgrade</li>
+    <li><strong>Doc ID 1320300.1</strong>: 12.2 Release Notes (tells you which CUP to use)</li>
+    <li><strong>Doc ID 1448102.2</strong>: Pre-install Patches Report</li>
+  </ul>
+
+  <h2>The overall order</h2>
+  <ol class="phases">
+    <li>Get the database to a version 12.2 supports</li>
+    <li>Run Rapid Install to create the new 12.2 file system</li>
+    <li>Apply the Consolidated Upgrade Patch in pre-install mode</li>
+    <li>Run the upgrade driver (the long one)</li>
+    <li>Run Rapid Install again to configure the upgraded instance</li>
+    <li>Enable online patching: ETCC, readiness checks, AD/TXK</li>
+    <li>Apply the 12.2.x Release Update Pack with <code>adop</code></li>
+    <li>Lock down and sync the file systems</li>
+  </ol>
+
+  <!-- ============================================================ -->
+  <h2>1. The database comes first</h2>
+  <p>On one environment the database was still on 10.2.0.5, so before anything else it had to go to 12.1.0.2. I used DBUA:</p>
+<pre><code>$ export ORACLE_HOME=/u01/app/oracle/product/12.1.0.2/dbhome_1
+$ export PATH=$ORACLE_HOME/bin:$PATH
+$ dbua</code></pre>
+  <p>DBUA's pre-checks warned that <code>open_cursors</code> had to be the default or more than 64. I didn't take it seriously enough, and the upgrade failed with:</p>
+<pre><code>ORA-01000: maximum open cursors exceeded</code></pre>
+  <p>That's documented in Doc ID 2392727.1. Raise it before you run DBUA:</p>
+<pre><code>SQL> show parameter open_cursors
+SQL> alter system set open_cursors=1000 scope=both sid='*';</code></pre>
+  <p>Take a full backup here and make sure you can restore it. You'll want another one just before the upgrade driver.</p>
+
+  <!-- ============================================================ -->
+  <h2>2. Rapid Install: building the new file system</h2>
+  <p>Once the 12.2.0 media is staged, start the wizard as the applications OS user:</p>
+<pre><code>$ cd /u01/EBS/software/12.2.0/StageR122/startCD/Disk1/rapidwiz
+$ ./rapidwiz</code></pre>
+  <figure>
+    <img src="img/ebs-12-2/01-start-rapidwiz.png" alt="Terminal running ./rapidwiz next to the Rapid Install Finish screen">
+    <figcaption>Starting <code>rapidwiz</code> from the stage area. It also tells you where the logs for each file system go.</figcaption>
+  </figure>
+
+  <p>The welcome screen lists what's going to be laid down: the database tech stack, Fusion Middleware, and the 12.2.0 applications tech stack.</p>
+  <figure>
+    <img src="img/ebs-12-2/02-welcome.png" alt="Rapid Install Welcome screen listing the components">
+  </figure>
+
+  <p>On the Wizard Operation screen, choose <strong>Upgrade to Oracle E-Business Suite Release 12.2.0</strong>. Be careful here, because the default is a fresh install.</p>
+  <figure>
+    <img src="img/ebs-12-2/03-wizard-upgrade-option.png" alt="Wizard Operation screen with Upgrade to Oracle E-Business Suite Release 12.2.0 selected">
+    <figcaption>Pick "Upgrade", not "Install".</figcaption>
+  </figure>
+
+  <p>Then <strong>Create Upgrade File System</strong>. You'll come back to this same screen much later and pick the second option.</p>
+  <figure>
+    <img src="img/ebs-12-2/04-create-upgrade-file-system.png" alt="Select Upgrade Action screen with Create Upgrade File System selected">
+  </figure>
+
+  <h3>Telling it about the database</h3>
+  <p>Our database was RAC, so I ticked <strong>Check if RAC ORACLE_HOME</strong> and entered both nodes and the SCAN details. Pay attention to the <strong>Database SID</strong> field. I'll come back to it, because it caused one of my failures.</p>
+  <figure>
+    <img src="img/ebs-12-2/05-database-node.png" alt="Database Node Configuration screen with RAC nodes and SCAN host filled in">
+    <figcaption>Database node, with RAC nodes and SCAN.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/ebs-12-2/07-node-information.png" alt="Node Information screen showing two database nodes and one primary apps node">
+    <figcaption>Two database nodes and one application node.</figcaption>
+  </figure>
+
+  <h3>The application node and the two file systems</h3>
+  <p>This is where 12.2 starts to feel different. You get <strong>File System 1</strong> and <strong>File System 2</strong> (run and patch editions) and a <strong>Non-Editioned File System</strong> (<code>fs_ne</code>) for things that don't change with patching, like logs and out files. Make sure the mount point has room for two full copies of the applications tier.</p>
+  <figure>
+    <img src="img/ebs-12-2/06-primary-apps-node.png" alt="Primary Applications Node Configuration with File System 1, File System 2 and Non-Editioned File System">
+    <figcaption>fs1, fs2 and fs_ne. Size your file system for all three.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/ebs-12-2/08-app-user-info.png" alt="Application User Information screen asking for the WebLogic admin user and passwords">
+    <figcaption>12.2 brings in WebLogic, so you set a WebLogic admin password here. Write it down somewhere safe: you'll need it for every <code>adop</code> cycle.</figcaption>
+  </figure>
+
+  <p>Then the ports. Because there are two file systems, you pick two port pools. Choose ones that don't clash with anything else on the server.</p>
+  <figure>
+    <img src="img/ebs-12-2/09-port-pool.png" alt="Global System Settings screen with port pools for File System 1 and File System 2">
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2>3. The pre-install checks failed (five of them)</h2>
+  <p>The first time through, this is what I got:</p>
+  <figure>
+    <img src="img/ebs-12-2/10-preinstall-checks-failed.png" alt="Pre-Install Checks with System Utilities, Stage Area, DB service_names, RAC DB connection and Database Name Validation failing">
+    <figcaption>Five problems on the first run.</figcaption>
+  </figure>
+  <p>Click any icon to see the details. Here's each one and what I did about it.</p>
+
+  <h3>System Utilities: <code>linkxlC</code> not found</h3>
+  <figure>
+    <img src="img/ebs-12-2/11-check-system-utilities.png" alt="System Utilities check output showing linkxlC not found and error RW-50011">
+    <figcaption><code>make</code>, <code>perl</code>, <code>ld</code> and <code>ar</code> were found, but <code>linkxlC</code> wasn't.</figcaption>
+  </figure>
+  <p>On AIX, Rapid Install wants the IBM XL C/C++ compiler's <code>linkxlC</code> on the <code>PATH</code>. The compiler lives under <code>/usr/vacpp/bin</code>, which wasn't in the user's path:</p>
+<pre><code>$ ls /usr/vacpp/bin/linkxlC
+$ export PATH=$PATH:/usr/vacpp/bin
+$ which linkxlC</code></pre>
+  <p>If it's not installed at all, get the XL C/C++ runtime and compiler filesets on first (the AIX note, 1330703.1, lists them). Add the <code>PATH</code> change to the user's profile too, or it will bite you again later with <code>adadmin</code> relinks.</p>
+
+  <h3>Stage Area Check: the stage was incomplete</h3>
+  <figure>
+    <img src="img/ebs-12-2/12-check-stage-area.png" alt="Stage Area Check output saying EBSInstallMedia/AppDB does not exist">
+    <figcaption><code>EBSInstallMedia/AppDB</code> was missing.</figcaption>
+  </figure>
+  <p>Some of the zip files hadn't been extracted properly into the stage. The fix is exactly what the message says: rebuild the stage with <code>buildStage.sh</code>, option 1:</p>
+<pre><code>$ cd /u01/EBS/software/12.2.0/startCD/Disk1/rapidwiz/bin
+$ ./buildStage.sh
+  # 1. Create new stage area</code></pre>
+  <p>Check the zip count against the media list before you start. It's much quicker than finding out from the wizard.</p>
+
+  <h3>DB service_names: <code>ebs_patch</code> is missing</h3>
+  <figure>
+    <img src="img/ebs-12-2/13-check-service-names.png" alt="DB service_names Check output asking to add ebs_patch to service_names">
+  </figure>
+  <p>12.2 online patching connects through a database service called <code>ebs_patch</code>. Add it to <code>service_names</code> alongside your existing service:</p>
+<pre><code>SQL> show parameter service_names
+SQL> alter system set service_names='EBSDB','ebs_patch' scope=both sid='*';</code></pre>
+
+  <h3>Database Name Validation and RAC DB connection</h3>
+  <figure>
+    <img src="img/ebs-12-2/14-check-db-name.png" alt="Database Name Validation output: Given SID EBSDB1 does not match DB_NAME EBSDB">
+    <figcaption>I'd typed the instance name, <code>EBSDB1</code>. The database name is <code>EBSDB</code>.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/ebs-12-2/15-check-rac-connection.png" alt="RAC DB connection check failed: instance name provided instead of SID or service name">
+  </figure>
+  <p>These two are really the same mistake. On RAC I'd put the <em>instance</em> name (<code>EBSDB1</code>) in the Database SID field. The wizard wants the database name or service name here, not one node's instance. I went back to the Database Node screen, corrected it, and both checks cleared.</p>
+
+  <h3>All green</h3>
+  <p>After those fixes, I clicked Retry:</p>
+  <figure>
+    <img src="img/ebs-12-2/16-preinstall-checks-passed.png" alt="Pre-Install Checks all passed">
+  </figure>
+
+  <p>The wizard shows a summary of what it's about to install, including the character sets, and asks if you want to begin. Click Yes, then go and get a coffee:</p>
+  <figure>
+    <img src="img/ebs-12-2/18-ready-to-upgrade.png" alt="Rapid Install alert: ready to upgrade Oracle E-Business Suite to 12.2.0, begin now?">
+  </figure>
+  <figure>
+    <img src="img/ebs-12-2/19-upgrade-in-progress.png" alt="Upgrading Oracle E-Business Suite progress dialog, Step 1 of 5">
+    <figcaption>Laying down the 12.2 technology stack. This took a while.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/ebs-12-2/20-post-install-checks.png" alt="Post-Install Checks: Upgrade File check passed">
+  </figure>
+  <figure>
+    <img src="img/ebs-12-2/21-finish.png" alt="Rapid Install Finish screen listing installed components and character sets">
+    <figcaption>The file system is ready. Your data is still on 12.0 at this point.</figcaption>
+  </figure>
+
+  <h3>If you have to run it again</h3>
+  <p>I had to re-run Rapid Install at one point. Before you do, move the logs from the previous attempt out of the way, or it picks up state from the last run:</p>
+<pre><code>$ ls -ltr
+$ mv upgrade_info upgrade_info_1strun
+$ mv upgrade_info.log upgrade_info.log_1strun
+$ mv patch.log patch.log_1strun</code></pre>
+
+  <!-- ============================================================ -->
+  <h2>4. The Consolidated Upgrade Patch</h2>
+  <p>The CUP is a bundle of fixes that have to be in place <em>before</em> the upgrade driver runs. I used CUP 8 (<code>24690520:12.2.0</code>) on the first project and CUP 10 (<code>28853097:12.2.0</code>) on a later one.</p>
+  <p>First, check the Pre-install Patches Report for your CUP level. On the CUP 10 run it came back empty across every product family, so I only needed the CUP itself:</p>
+  <figure>
+    <img src="img/ebs-12-2/17-preinstall-patches-report.png" alt="Pre-install patches for R12.2 upgrade report for CUP10 showing No Pre-Install Fixes Found">
+    <figcaption>The Pre-install Patches Report (Doc 1448102.2) for CUP 10: "No Pre-Install Fixes Found".</figcaption>
+  </figure>
+  <p>On the CUP 8 run the report wasn't empty. It listed EAM and OKL fixes plus a set of performance patches. If there are patches listed, merge them with the CUP and apply them together.</p>
+  <p>Apply it with <code>adpatch</code> in pre-install mode, from the run edition environment:</p>
+<pre><code>$ . /u01/EBS/EBSapps.env run
+$ cd /u01/patches/28853097
+$ adpatch preinstall=y</code></pre>
+  <p>Look at the performance fixes too. On my runs, <code>ASOCOLMG.SQL</code> took 46 minutes on its own, and <code>xlaaxuar.sql</code> was another slow one. Some of these patches just stub out index creation that's no longer needed. Applying them before the driver run saves real downtime.</p>
+
+  <!-- ============================================================ -->
+  <h2>5. The upgrade driver</h2>
+  <p>This is where your data is actually converted to 12.2. It's the longest step, and the one your downtime window depends on.</p>
+<pre><code>$ . /u01/EBS/EBSapps.env run
+$ cd /u01/patches/10124646
+$ adpatch options=nocopyportion,nogenerateportion
+  # driver: u10124646.drv</code></pre>
+  <p>Watch the workers from a second session:</p>
+<pre><code>$ adctrl
+  # 1. Show worker status</code></pre>
+  <p>And here's where it went wrong. On one run the driver <strong>hung on the Payables upgrade scripts</strong>. There was no error, just no progress: the worker sat on the same job far longer than it ever had in rehearsal. We raised a severity SR with Oracle, and it ended up being worked through an internal collaboration with their development team.</p>
+  <p>What I learned: if a worker is stuck far longer than in rehearsal, open the SR straight away and attach the worker logs and AWR reports. Don't wait to see whether it sorts itself out.</p>
+  <p>Known driver failures I checked for beforehand:</p>
+  <table>
+    <tr><th>Module</th><th>What happens</th></tr>
+    <tr><td>EAM</td><td>Upgrade errors with <code>ORA-06512</code></td></tr>
+    <tr><td>OKL</td><td><code>OKLAMTAX.SQL</code> fails with <code>ORA-01400</code> (cannot insert NULL)</td></tr>
+    <tr><td>OKL</td><td>Contingency IDs not updated in billing transactions</td></tr>
+  </table>
+
+  <!-- ============================================================ -->
+  <h2>6. Configure the upgraded instance</h2>
+  <p>Back to <code>rapidwiz</code>, and this time choose the second option, <strong>Configure Upgraded Release 12.2.0 Instance</strong>. Point it at the context file it created in the first pass:</p>
+  <figure>
+    <img src="img/ebs-12-2/22-select-context-file.png" alt="Select Context File dialog pointing at the instance context XML">
+    <figcaption>The context file is under <code>$INST_TOP/appl/admin</code> on fs1.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/ebs-12-2/23-configure-in-progress.png" alt="Configuring Oracle E-Business Suite progress dialog">
+  </figure>
+  <p>It runs AutoConfig across the tiers and then shows you everything it configured. Check this screen. It's your first proof that the 12.2 instance knows where everything is.</p>
+  <figure>
+    <img src="img/ebs-12-2/24-configure-finish.png" alt="Rapid Install Finish screen showing AutoConfig settings: database host, SID, APPL_TOP, COMMON_TOP, ORACLE_HOMEs">
+    <figcaption>AutoConfig completed, with all the TOPs pointing at fs1.</figcaption>
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2>7. Turning on online patching</h2>
+  <p>12.2 replaces <code>adpatch</code> with <code>adop</code>. Before you can use it, there's some groundwork.</p>
+
+  <h3>ETCC: are the tech stack patches all there?</h3>
+  <p>The EBS Technology Codelevel Checker (patch 17537119) compares your database and middle-tier homes against the list of patches 12.2 needs. Run it on both tiers:</p>
+<pre><code># database tier, as the database owner
+$ cd $ORACLE_HOME/appsutil/etcc
+$ ./checkDBpatch.sh
+
+# application tier, with the run edition environment sourced
+$ ./checkMTpatch.sh</code></pre>
+  <p>If anything is missing, it lists the patch numbers. Apply them and run it again until it's clean. This is what a clean run looks like:</p>
+  <figure>
+    <img src="img/ebs-12-2/28-etcc-checkdbpatch.png" alt="checkDBpatch.sh output: All the required one-off bugfixes are present in Database ORACLE_HOME">
+    <figcaption>"All the required one-off bugfixes are present." This one is from a later run against a 19c home, but the output looks the same on 12.1.</figcaption>
+  </figure>
+  <p>The <code>[WARNING] Database not available</code> line just means it couldn't store results in the database at that moment. It doesn't affect the check itself.</p>
+
+  <h3>Readiness reports and custom code</h3>
+  <p>Run the online patching readiness reports and fix whatever they flag in your custom code. Then apply the enablement patch (13543062) and run the compliance check:</p>
+<pre><code>SQL> @$AD_TOP/sql/ADZDPSUM.sql
+SQL> @$AD_TOP/sql/ADZDPMAN.sql
+
+$ adpatch    # patch 13543062
+
+SQL> @$AD_TOP/sql/ADZDDBCC.sql</code></pre>
+  <p>In my notes from this stage there's a query result showing PL/SQL arguments still declared as <code>LONG</code>. One was a standard package, and two were our own custom packages. These had to be reviewed:</p>
+  <figure>
+    <img src="img/ebs-12-2/27-long-arguments.png" alt="Query result listing packages with LONG data type arguments">
+    <figcaption>Custom package names hidden.</figcaption>
+  </figure>
+
+  <h3>adgrants and the AD/TXK delta patches</h3>
+  <p>Run <code>adgrants.sql</code> as SYSDBA, using the version shipped with the latest AD patch:</p>
+<pre><code>$ sqlplus "/ as sysdba" @adgrants.sql APPS</code></pre>
+  <p>Then apply the latest AD and TXK delta patches. For my 12.2.7 project that was R12.AD.C.Delta.10 and R12.TXK.C.Delta.10. On the later one it was Delta.11.</p>
+
+  <h3>The AIX JRE</h3>
+  <p>For the JRE on the database tier, Oracle's note points you at a generic download. On AIX, get IBM's Java runtime from IBM instead. JRE 7 SR6 or later already has the fixes you need. It's a simple InstallAnywhere install into the database tier's <code>appsutil</code>:</p>
+  <figure>
+    <img src="img/ebs-12-2/25-ibm-jre-license.png" alt="IBM 32-bit AIX Runtime for Java v7 installer license screen">
+  </figure>
+  <figure>
+    <img src="img/ebs-12-2/26-ibm-jre-complete.png" alt="IBM Java installer: Install Complete into appsutil/ibm-java-ppc-70">
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2>8. The Release Update Pack</h2>
+  <p>Now <code>adop</code> takes over. Since this is still part of the upgrade outage, the RUP goes on in downtime mode. For 12.2.7 that was patch 24690690:</p>
+<pre><code>$ adop phase=apply apply_mode=downtime patches=24690690 \
+       patchtop=/u01/patches/12.2.7</code></pre>
+  <p>Then the mandatory post-RUP patches, starting with Workflow:</p>
+<pre><code>$ adop phase=apply apply_mode=downtime patches=27283051 \
+       patchtop=/u01/patches/12.2.7</code></pre>
+  <p>Online Help (24690800) and the TXK delta can go on in hotpatch mode on the run file system:</p>
+<pre><code>$ adop phase=apply apply_mode=hotpatch patches=24690800</code></pre>
+
+  <!-- ============================================================ -->
+  <h2>9. Lock down and tidy up</h2>
+  <p>When you first log in after the upgrade, 12.2 puts the system in <em>lockdown mode</em> and sends you to the Secure Configuration Console:</p>
+  <figure>
+    <img src="img/ebs-12-2/29-secure-configuration-console.png" alt="Secure Configuration Console in lockdown mode listing security checks">
+    <figcaption>Workflow email login, default passwords, PUBLIC privileges, ModSecurity, clickjacking and more.</figcaption>
+  </figure>
+  <p>Click <strong>Check</strong> first, then work through the list. Some items are Autofixable. Others, like default passwords and the allowed-resources list, need a decision from you. Don't just click Unlock to make the warning go away.</p>
+  <p>Finally, sync the patch file system with everything you did on the run file system. Run this once, at the very end:</p>
+<pre><code>$ adop phase=fs_clone</code></pre>
+
+  <hr>
+  <h2>If I did it again</h2>
+  <p><strong>Check the stage and the compiler before you start Rapid Install.</strong> Two of my five pre-install failures (missing <code>AppDB</code> and <code>linkxlC</code>) were things I could have caught with an <code>ls</code>.</p>
+  <p><strong>On RAC, give the wizard the database name, not an instance name.</strong> That one mistake caused two failures.</p>
+  <p><strong>Add <code>ebs_patch</code> to <code>service_names</code> during database prep.</strong> You'll need it anyway.</p>
+  <p><strong>Rehearse the upgrade driver on production-sized data.</strong> Its run time is the number the business will ask you about.</p>
+  <p><strong>Write everything down as you go.</strong> Every command, every error, every screen. That's how I ended up with this post.</p>
+
+  <p><em>Next up: moving to 12.2.12 and upgrading the database to 19c, including the evening the adop workers failed on <code>ECXCOBJ.sql</code>.</em></p>
+</article>
+</main>
+
+<footer class="site-footer"><div class="wrap">
+  © 2026 Syed Ateeq Ur Rahman. The views here are my own. Screenshots are from my own work, with host names, paths and users replaced by generic examples.
+</div></footer>
+</body>
+</html>
