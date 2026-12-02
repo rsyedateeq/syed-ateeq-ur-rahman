@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rapid Install "DB service_names Check has failed": add ebs_patch (EBS 12.2) | Syed Ateeq Ur Rahman</title>
+<meta name="description" content="Fix for the Oracle E-Business Suite 12.2 Rapid Install pre-install error 'DB service_names Check has failed. Add ebs_patch as an entry in Database service_names parameter', including RAC.">
+<meta name="author" content="Syed Ateeq Ur Rahman">
+<link rel="canonical" href="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/ebs-patch-service-names-check-failed.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Syed Ateeq Ur Rahman">
+<meta property="og:title" content="Rapid Install: DB service_names check failed, add ebs_patch">
+<meta property="og:description" content="EBS 12.2 online patching needs an ebs_patch database service. Here's how to add it, single instance or RAC.">
+<meta property="og:url" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/ebs-patch-service-names-check-failed.html">
+<meta property="og:image" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/img/ebs-12-2/13-check-service-names.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html">Syed Ateeq Ur Rahman<span>.</span></a>
+  <nav><a href="../index.html">Posts</a><a href="../about.html">About</a></nav>
+</div></header>
+
+<main class="wrap">
+<article>
+  <div class="meta">EBS 12.2 quick fix · 2 min read</div>
+  <h1>Rapid Install: "DB service_names Check has failed". Add <code>ebs_patch</code></h1>
+  <p class="dek">A one-line database change that 12.2 online patching depends on.</p>
+  <span class="tag">EBS 12.2</span><span class="tag">Rapid Install</span><span class="tag">Online Patching</span>
+
+  <h2>The error</h2>
+  <p>One of the pre-install checks in the 12.2 Rapid Install wizard failed with this message:</p>
+  <figure>
+    <img src="img/ebs-12-2/13-check-service-names.png" alt="DB service_names Check has failed. Add ebs_patch as an entry in Database service_names parameter before proceeding.">
+  </figure>
+<pre><code>DB service_names Check has failed.
+Add ebs_patch as an entry in Database service_names parameter before proceeding.</code></pre>
+
+  <h2>Why it happens</h2>
+  <p>In 12.2, online patching (<code>adop</code>) connects to the database through a dedicated service called <code>ebs_patch</code>. If that name isn't in the database's <code>service_names</code> parameter, Rapid Install stops you here, before the upgrade even starts.</p>
+
+  <h2>The fix</h2>
+  <p>Check what's there now. Keep your existing service names and add <code>ebs_patch</code> to them:</p>
+<pre><code>SQL> show parameter service_names
+
+NAME            TYPE     VALUE
+--------------- -------- ---------
+service_names   string   EBSDB</code></pre>
+<pre><code>SQL> alter system set service_names='EBSDB','ebs_patch' scope=both sid='*';</code></pre>
+  <p>Our database was RAC, hence <code>sid='*'</code>, so the setting applies to every instance. On a single instance you can leave that part off.</p>
+  <p>Confirm the listener can see the new service:</p>
+<pre><code>$ lsnrctl status | grep -i ebs_patch</code></pre>
+  <p>Then click <strong>Retry</strong> in Rapid Install.</p>
+  <div class="callout">
+    <p><strong>Tip</strong></p>
+    <p>Make this part of your database preparation checklist. You'll need <code>ebs_patch</code> for every <code>adop</code> cycle after the upgrade anyway, so there's no reason to find out from the wizard.</p>
+  </div>
+
+  <div class="callout">
+    <p><strong>Full story</strong></p>
+    <p>This was one of five pre-install checks that failed on my first run. The whole upgrade is in <a href="ebs-12-2-upgrade-on-aix.html">How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX</a>.</p>
+  </div>
+
+  <h3>Related fixes</h3>
+  <ul>
+    <li><a href="rw-50011-linkxlc-not-found-rapid-install-aix.html">RW-50011: linkxlC not found on AIX</a></li>
+    <li><a href="rapid-install-database-name-validation-rac.html">Database Name Validation fails on RAC (SID vs DB_NAME)</a></li>
+    <li><a href="stage-area-check-appdb-does-not-exist.html">Stage Area Check: EBSInstallMedia/AppDB does not exist</a></li>
+    <li><a href="dbua-ora-01000-maximum-open-cursors.html">DBUA fails with ORA-01000: maximum open cursors exceeded</a></li>
+  </ul>
+</article>
+</main>
+
+<footer class="site-footer"><div class="wrap">
+  © 2026 Syed Ateeq Ur Rahman. The views here are my own. Screenshots are from my own work, with host names, paths and users replaced by generic examples.
+</div></footer>
+</body>
+</html>

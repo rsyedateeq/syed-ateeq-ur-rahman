@@ -4,7 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Syed Ateeq Ur Rahman: Notes from 22 years in enterprise IT</title>
-<meta name="description" content="Field notes on Oracle E-Business Suite, RAC, Grid Infrastructure, disaster recovery and AIX.">
+<meta name="description" content="Oracle Apps DBA field notes from 22 years in enterprise IT: Oracle E-Business Suite 12.2 upgrades, RAC, Grid Infrastructure, disaster recovery and IBM AIX, with real screenshots and fixes.">
+<meta name="author" content="Syed Ateeq Ur Rahman">
+<link rel="canonical" href="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Syed Ateeq Ur Rahman">
+<meta property="og:title" content="Syed Ateeq Ur Rahman: Oracle EBS field notes">
+<meta property="og:description" content="Oracle E-Business Suite upgrades, RAC, Grid Infrastructure, DR and AIX, written down the way it actually went.">
+<meta property="og:url" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/">
+<meta property="og:image" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/img/ebs-12-2/10-preinstall-checks-failed.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -24,7 +33,31 @@
     <li>
       <div class="meta">EBS 12.2 series · Part 1</div>
       <a class="title" href="posts/ebs-12-2-upgrade-on-aix.html">How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX</a>
-      <p>The commands, the installer screens, and the bits nobody warned me about.</p>
+      <p>Every Rapid Install screen, the five pre-install checks that failed and how I fixed them, ETCC, adop and lockdown mode.</p>
+    </li>
+  </ul>
+
+  <div class="section-label">Quick fixes</div>
+  <ul class="post-list">
+    <li>
+      <a class="title" href="posts/rw-50011-linkxlc-not-found-rapid-install-aix.html">RW-50011: linkxlC not found in EBS 12.2 Rapid Install on AIX</a>
+      <p>The System Utilities check fails even though make, ld and perl are all there.</p>
+    </li>
+    <li>
+      <a class="title" href="posts/ebs-patch-service-names-check-failed.html">Rapid Install: "DB service_names Check has failed". Add ebs_patch</a>
+      <p>A one-line database change that 12.2 online patching depends on.</p>
+    </li>
+    <li>
+      <a class="title" href="posts/rapid-install-database-name-validation-rac.html">Rapid Install on RAC: Database Name Validation fails (SID vs DB_NAME)</a>
+      <p>Two red crosses, one cause: an instance name where the database name should be.</p>
+    </li>
+    <li>
+      <a class="title" href="posts/stage-area-check-appdb-does-not-exist.html">Stage Area Check: "EBSInstallMedia/AppDB does not exist"</a>
+      <p>Rapid Install thinks your 12.2 stage is incomplete, and it's usually right.</p>
+    </li>
+    <li>
+      <a class="title" href="posts/dbua-ora-01000-maximum-open-cursors.html">DBUA fails with ORA-01000: maximum open cursors exceeded</a>
+      <p>DBUA warned me first. I should have listened.</p>
     </li>
   </ul>
 

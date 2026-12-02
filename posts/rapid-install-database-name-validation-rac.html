@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EBS 12.2 Rapid Install: Database Name Validation and RAC DB connection check fail (SID vs DB_NAME) | Syed Ateeq Ur Rahman</title>
+<meta name="description" content="Why Oracle E-Business Suite 12.2 Rapid Install fails 'Database Name Validation - The database SID and the database name must be the same' and 'RAC DB connection Check' on a RAC database, and the fix.">
+<meta name="author" content="Syed Ateeq Ur Rahman">
+<link rel="canonical" href="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/rapid-install-database-name-validation-rac.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Syed Ateeq Ur Rahman">
+<meta property="og:title" content="Rapid Install on RAC: Database Name Validation fails (SID vs DB_NAME)">
+<meta property="og:description" content="Two pre-install checks failed for the same reason: I gave Rapid Install an instance name instead of the database name.">
+<meta property="og:url" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/rapid-install-database-name-validation-rac.html">
+<meta property="og:image" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/img/ebs-12-2/14-check-db-name.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html">Syed Ateeq Ur Rahman<span>.</span></a>
+  <nav><a href="../index.html">Posts</a><a href="../about.html">About</a></nav>
+</div></header>
+
+<main class="wrap">
+<article>
+  <div class="meta">EBS 12.2 quick fix · 3 min read</div>
+  <h1>Rapid Install on RAC: Database Name Validation fails (SID vs DB_NAME)</h1>
+  <p class="dek">Two red crosses, one cause: an instance name where the database name should be.</p>
+  <span class="tag">EBS 12.2</span><span class="tag">RAC</span><span class="tag">Rapid Install</span>
+
+  <h2>The errors</h2>
+  <p>Upgrading EBS on a two-node RAC database, two of Rapid Install's pre-install checks failed together. The first was <strong>Database Name Validation</strong>:</p>
+  <figure>
+    <img src="img/ebs-12-2/14-check-db-name.png" alt="Database Name Validation: The database SID and the database name must be the same in order to proceed with the upgrade. Given SID = EBSDB1, DB_NAME = EBSDB">
+  </figure>
+<pre><code>The database SID and the database name must be the same in order to proceed with the upgrade:
+Given SID = EBSDB1
+DB_NAME = EBSDB</code></pre>
+  <p>The second was the <strong>RAC DB connection Check</strong>:</p>
+  <figure>
+    <img src="img/ebs-12-2/15-check-rac-connection.png" alt="RAC DB connection Check failed. Provided SID for connecting to the RAC database is not valid. If an instance name was provided, please correct it to an SID or a valid service name.">
+  </figure>
+<pre><code>RAC DB connection Check failed.
+Provided SID for connecting to the RAC database on the Existing Database
+Configuration screen is not valid.
+If an instance name was provided, please correct it to an SID or a valid service name.</code></pre>
+
+  <h2>Why it happens</h2>
+  <p>On RAC every node runs its own instance: <code>EBSDB1</code>, <code>EBSDB2</code> and so on. On the Database Node screen I'd typed the instance name of node 1, out of habit, into the <strong>Database SID</strong> field. Rapid Install compares that value with <code>DB_NAME</code> and uses it to connect to the cluster, so both checks fail.</p>
+  <figure>
+    <img src="img/ebs-12-2/05-database-node.png" alt="Rapid Install Database Node Configuration screen with RAC nodes and SCAN host">
+    <figcaption>The Database Node screen. The Database SID field is the one to watch.</figcaption>
+  </figure>
+
+  <h2>The fix</h2>
+  <p>Check the database name and your instances:</p>
+<pre><code>SQL> select name from v$database;
+SQL> select inst_id, instance_name, host_name from gv$instance;</code></pre>
+  <p>Click <strong>Back</strong> to the Database Node screen and enter the database name (or its service name) in the SID field, not one node's instance name. Leave the RAC nodes and SCAN details as they are. When you go forward again and click Retry, both checks pass.</p>
+
+  <div class="callout">
+    <p><strong>Full story</strong></p>
+    <p>The rest of the RAC-on-AIX upgrade is in <a href="ebs-12-2-upgrade-on-aix.html">How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX</a>.</p>
+  </div>
+
+  <h3>Related fixes</h3>
+  <ul>
+    <li><a href="ebs-patch-service-names-check-failed.html">DB service_names check failed: add ebs_patch</a></li>
+    <li><a href="rw-50011-linkxlc-not-found-rapid-install-aix.html">RW-50011: linkxlC not found on AIX</a></li>
+    <li><a href="stage-area-check-appdb-does-not-exist.html">Stage Area Check: EBSInstallMedia/AppDB does not exist</a></li>
+    <li><a href="dbua-ora-01000-maximum-open-cursors.html">DBUA fails with ORA-01000: maximum open cursors exceeded</a></li>
+  </ul>
+</article>
+</main>
+
+<footer class="site-footer"><div class="wrap">
+  © 2026 Syed Ateeq Ur Rahman. The views here are my own. Screenshots are from my own work, with host names, paths and users replaced by generic examples.
+</div></footer>
+</body>
+</html>

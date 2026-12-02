@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EBS 12.2 Rapid Install Stage Area Check: EBSInstallMedia/AppDB does not exist (buildStage.sh) | Syed Ateeq Ur Rahman</title>
+<meta name="description" content="Fix for Oracle E-Business Suite 12.2 Rapid Install 'Stage Area Check' failure: EBSInstallMedia/AppDB does not exist, the stage area does not appear to be complete. Rebuild the stage with buildStage.sh.">
+<meta name="author" content="Syed Ateeq Ur Rahman">
+<link rel="canonical" href="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/stage-area-check-appdb-does-not-exist.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Syed Ateeq Ur Rahman">
+<meta property="og:title" content="Stage Area Check: EBSInstallMedia/AppDB does not exist">
+<meta property="og:description" content="Rapid Install says the stage area is incomplete. Here's what that means and how buildStage.sh fixes it.">
+<meta property="og:url" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/stage-area-check-appdb-does-not-exist.html">
+<meta property="og:image" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/img/ebs-12-2/12-check-stage-area.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html">Syed Ateeq Ur Rahman<span>.</span></a>
+  <nav><a href="../index.html">Posts</a><a href="../about.html">About</a></nav>
+</div></header>
+
+<main class="wrap">
+<article>
+  <div class="meta">EBS 12.2 quick fix · 3 min read</div>
+  <h1>Stage Area Check: "EBSInstallMedia/AppDB does not exist"</h1>
+  <p class="dek">Rapid Install thinks your 12.2 stage is incomplete, and it's usually right.</p>
+  <span class="tag">EBS 12.2</span><span class="tag">Rapid Install</span><span class="tag">Staging</span>
+
+  <h2>The error</h2>
+  <p>The <strong>Stage Area Check</strong> in Rapid Install's pre-install checks failed:</p>
+  <figure>
+    <img src="img/ebs-12-2/12-check-stage-area.png" alt="Stage Area Check: TechInstallMedia valid, TechPatches valid, EBSInstallMedia/AppDB does not exist. The stage area does not appear to be complete. Please run buildStage.sh with option 1.">
+  </figure>
+<pre><code>Stage directory .../TechInstallMedia is valid.
+Stage directory .../TechPatches/DB is valid.
+Stage directory .../TechPatches/MiddleTier is valid.
+Stage directory .../EBSInstallMedia/AppDB does not exist.
+The stage area does not appear to be complete.
+Please ensure all zipped EBS installation media is present.
+Please run buildStage.sh with option 1. Create new stage area</code></pre>
+
+  <h2>Why it happens</h2>
+  <p>A 12.2 stage is built from a long list of zip files downloaded from Oracle. <code>TechInstallMedia</code> and <code>TechPatches</code> were fine. <code>EBSInstallMedia/AppDB</code>, which holds the applications database media, was missing. That nearly always means one or more zips were missing, incompletely downloaded, or didn't extract properly.</p>
+
+  <h2>The fix</h2>
+  <ol>
+    <li>Compare the zip files you have against the media pack list for your release. Check the sizes too, because a half-downloaded zip looks fine in a directory listing.</li>
+    <li>Rebuild the stage using the script that ships with the startCD, and choose option 1:</li>
+  </ol>
+<pre><code>$ cd /u01/EBS/software/12.2.0/StageR122/startCD/Disk1/rapidwiz/bin
+$ ./buildStage.sh
+
+  1. Create new stage area
+  ...
+  Enter your choice: 1</code></pre>
+  <p>Point it at the directory holding the zips. When it finishes, confirm the missing directory is now there:</p>
+<pre><code>$ ls /u01/EBS/software/12.2.0/StageR122/EBSInstallMedia/
+AppDB ...</code></pre>
+  <p>Then go back to Rapid Install and click <strong>Retry</strong>.</p>
+
+  <div class="callout">
+    <p><strong>Lesson learned</strong></p>
+    <p>A two-minute <code>ls</code> of the stage before you start Rapid Install would have caught this. It's on my checklist now.</p>
+  </div>
+
+  <div class="callout">
+    <p><strong>Full story</strong></p>
+    <p>The whole upgrade is in <a href="ebs-12-2-upgrade-on-aix.html">How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX</a>.</p>
+  </div>
+
+  <h3>Related fixes</h3>
+  <ul>
+    <li><a href="rw-50011-linkxlc-not-found-rapid-install-aix.html">RW-50011: linkxlC not found on AIX</a></li>
+    <li><a href="ebs-patch-service-names-check-failed.html">DB service_names check failed: add ebs_patch</a></li>
+    <li><a href="rapid-install-database-name-validation-rac.html">Database Name Validation fails on RAC (SID vs DB_NAME)</a></li>
+    <li><a href="dbua-ora-01000-maximum-open-cursors.html">DBUA fails with ORA-01000: maximum open cursors exceeded</a></li>
+  </ul>
+</article>
+</main>
+
+<footer class="site-footer"><div class="wrap">
+  © 2026 Syed Ateeq Ur Rahman. The views here are my own. Screenshots are from my own work, with host names, paths and users replaced by generic examples.
+</div></footer>
+</body>
+</html>

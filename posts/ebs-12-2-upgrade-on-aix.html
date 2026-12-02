@@ -3,8 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX</title>
-<meta name="description" content="A screen-by-screen account of taking EBS from 12.0/12.1 to 12.2.7 on AIX: every Rapid Install screen, the pre-install checks that failed and how I fixed them, ETCC, adop and the Secure Configuration Console.">
+<title>Oracle EBS 12.2 Upgrade on IBM AIX: Rapid Install, CUP, ETCC and adop, Step by Step | Syed Ateeq Ur Rahman</title>
+<meta name="description" content="A screen-by-screen account of upgrading Oracle E-Business Suite from 12.0/12.1 to 12.2.7 on IBM AIX with RAC: every Rapid Install screen, the pre-install checks that failed (RW-50011 linkxlC, ebs_patch, stage area, SID vs DB_NAME) and how I fixed them, ETCC, adop and the Secure Configuration Console.">
+<meta name="author" content="Syed Ateeq Ur Rahman">
+<link rel="canonical" href="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/ebs-12-2-upgrade-on-aix.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Syed Ateeq Ur Rahman">
+<meta property="og:title" content="How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX">
+<meta property="og:description" content="Every Rapid Install screen, the five pre-install checks that failed and how I fixed them, ETCC, adop and lockdown mode.">
+<meta property="og:url" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/ebs-12-2-upgrade-on-aix.html">
+<meta property="og:image" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/img/ebs-12-2/10-preinstall-checks-failed.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
@@ -54,7 +63,7 @@ $ export PATH=$ORACLE_HOME/bin:$PATH
 $ dbua</code></pre>
   <p>DBUA's pre-checks warned that <code>open_cursors</code> had to be the default or more than 64. I didn't take it seriously enough, and the upgrade failed with:</p>
 <pre><code>ORA-01000: maximum open cursors exceeded</code></pre>
-  <p>That's documented in Doc ID 2392727.1. Raise it before you run DBUA:</p>
+  <p>That's documented in Doc ID 2392727.1 (my short write-up: <a href="dbua-ora-01000-maximum-open-cursors.html">DBUA fails with ORA-01000</a>). Raise it before you run DBUA:</p>
 <pre><code>SQL> show parameter open_cursors
 SQL> alter system set open_cursors=1000 scope=both sid='*';</code></pre>
   <p>Take a full backup here and make sure you can restore it. You'll want another one just before the upgrade driver.</p>
@@ -130,7 +139,7 @@ $ ./rapidwiz</code></pre>
 <pre><code>$ ls /usr/vacpp/bin/linkxlC
 $ export PATH=$PATH:/usr/vacpp/bin
 $ which linkxlC</code></pre>
-  <p>If it's not installed at all, get the XL C/C++ runtime and compiler filesets on first (the AIX note, 1330703.1, lists them). Add the <code>PATH</code> change to the user's profile too, or it will bite you again later with <code>adadmin</code> relinks.</p>
+  <p>If it's not installed at all, get the XL C/C++ runtime and compiler filesets on first (the AIX note, 1330703.1, lists them). Add the <code>PATH</code> change to the user's profile too, or it will bite you again later with <code>adadmin</code> relinks. (Short version: <a href="rw-50011-linkxlc-not-found-rapid-install-aix.html">RW-50011: linkxlC not found on AIX</a>.)</p>
 
   <h3>Stage Area Check: the stage was incomplete</h3>
   <figure>
@@ -138,10 +147,10 @@ $ which linkxlC</code></pre>
     <figcaption><code>EBSInstallMedia/AppDB</code> was missing.</figcaption>
   </figure>
   <p>Some of the zip files hadn't been extracted properly into the stage. The fix is exactly what the message says: rebuild the stage with <code>buildStage.sh</code>, option 1:</p>
-<pre><code>$ cd /u01/EBS/software/12.2.0/startCD/Disk1/rapidwiz/bin
+<pre><code>$ cd /u01/EBS/software/12.2.0/StageR122/startCD/Disk1/rapidwiz/bin
 $ ./buildStage.sh
   # 1. Create new stage area</code></pre>
-  <p>Check the zip count against the media list before you start. It's much quicker than finding out from the wizard.</p>
+  <p>Check the zip count against the media list before you start. It's much quicker than finding out from the wizard. (Short version: <a href="stage-area-check-appdb-does-not-exist.html">Stage Area Check: AppDB does not exist</a>.)</p>
 
   <h3>DB service_names: <code>ebs_patch</code> is missing</h3>
   <figure>
@@ -150,6 +159,7 @@ $ ./buildStage.sh
   <p>12.2 online patching connects through a database service called <code>ebs_patch</code>. Add it to <code>service_names</code> alongside your existing service:</p>
 <pre><code>SQL> show parameter service_names
 SQL> alter system set service_names='EBSDB','ebs_patch' scope=both sid='*';</code></pre>
+  <p>(Short version: <a href="ebs-patch-service-names-check-failed.html">DB service_names check failed: add ebs_patch</a>.)</p>
 
   <h3>Database Name Validation and RAC DB connection</h3>
   <figure>
@@ -159,7 +169,7 @@ SQL> alter system set service_names='EBSDB','ebs_patch' scope=both sid='*';</cod
   <figure>
     <img src="img/ebs-12-2/15-check-rac-connection.png" alt="RAC DB connection check failed: instance name provided instead of SID or service name">
   </figure>
-  <p>These two are really the same mistake. On RAC I'd put the <em>instance</em> name (<code>EBSDB1</code>) in the Database SID field. The wizard wants the database name or service name here, not one node's instance. I went back to the Database Node screen, corrected it, and both checks cleared.</p>
+  <p>These two are really the same mistake. On RAC I'd put the <em>instance</em> name (<code>EBSDB1</code>) in the Database SID field. The wizard wants the database name or service name here, not one node's instance. I went back to the Database Node screen, corrected it, and both checks cleared. (Short version: <a href="rapid-install-database-name-validation-rac.html">Database Name Validation fails on RAC</a>.)</p>
 
   <h3>All green</h3>
   <p>After those fixes, I clicked Retry:</p>

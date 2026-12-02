@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DBUA upgrade 10.2.0.5 to 12.1 fails with ORA-01000: maximum open cursors exceeded | Syed Ateeq Ur Rahman</title>
+<meta name="description" content="Why a DBUA database upgrade from 10.2.0.5 to 12.1.0.2 (for an EBS 12.2 upgrade) fails with ORA-01000 maximum open cursors exceeded, and the open_cursors setting that prevents it. Doc ID 2392727.1.">
+<meta name="author" content="Syed Ateeq Ur Rahman">
+<link rel="canonical" href="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/dbua-ora-01000-maximum-open-cursors.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Syed Ateeq Ur Rahman">
+<meta property="og:title" content="DBUA fails with ORA-01000: maximum open cursors exceeded">
+<meta property="og:description" content="DBUA warned me about open_cursors. I ignored it. Here's what happened and the setting to change first.">
+<meta property="og:url" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/dbua-ora-01000-maximum-open-cursors.html">
+<meta name="twitter:card" content="summary">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html">Syed Ateeq Ur Rahman<span>.</span></a>
+  <nav><a href="../index.html">Posts</a><a href="../about.html">About</a></nav>
+</div></header>
+
+<main class="wrap">
+<article>
+  <div class="meta">Database upgrade quick fix · 2 min read</div>
+  <h1>DBUA fails with ORA-01000: maximum open cursors exceeded</h1>
+  <p class="dek">DBUA warned me first. I should have listened.</p>
+  <span class="tag">DBUA</span><span class="tag">Oracle 12c</span><span class="tag">EBS 12.2</span>
+
+  <h2>The situation</h2>
+  <p>Before an EBS 12.2 upgrade, the database had to come up from 10.2.0.5 to 12.1.0.2. I used the Database Upgrade Assistant (DBUA). Its pre-upgrade checks showed a warning that <code>open_cursors</code> had to be left at the default or set to a value greater than 64, otherwise it would affect <code>utlrp.sql</code> after the upgrade.</p>
+  <p>I treated it as a warning, carried on, and the upgrade failed with:</p>
+<pre><code>ORA-01000: maximum open cursors exceeded</code></pre>
+  <p>Oracle documents this exact case in <strong>Doc ID 2392727.1</strong> ("Database Upgrade From 10.2.0.5 To 12.1 Fails With Error ORA-01000").</p>
+
+  <h2>Why it happens</h2>
+  <p>The upgrade scripts and the recompile that follows them (<code>utlrp.sql</code>) open a lot of cursors in a single session. An old, low <code>open_cursors</code> value that worked fine for years on 10g isn't enough for the upgrade.</p>
+
+  <h2>The fix</h2>
+  <p>Check and raise it <em>before</em> you start DBUA:</p>
+<pre><code>SQL> show parameter open_cursors
+
+SQL> alter system set open_cursors=1000 scope=both;</code></pre>
+  <p>1000 is a common value. Anything comfortably above the minimum DBUA asks for will do. On RAC, add <code>sid='*'</code>.</p>
+  <p>If the upgrade has already failed part-way, follow the note's recovery steps or restore from the backup you took before starting (you did take one). Then fix the parameter and run it again.</p>
+
+  <div class="callout">
+    <p><strong>Lesson learned</strong></p>
+    <p>Read DBUA's warnings as instructions. Every item on that pre-check screen is there because it has broken someone's upgrade before.</p>
+  </div>
+
+  <div class="callout">
+    <p><strong>Full story</strong></p>
+    <p>This was step one of the upgrade described in <a href="ebs-12-2-upgrade-on-aix.html">How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX</a>.</p>
+  </div>
+
+  <h3>Related fixes</h3>
+  <ul>
+    <li><a href="ebs-patch-service-names-check-failed.html">DB service_names check failed: add ebs_patch</a></li>
+    <li><a href="rapid-install-database-name-validation-rac.html">Database Name Validation fails on RAC (SID vs DB_NAME)</a></li>
+    <li><a href="rw-50011-linkxlc-not-found-rapid-install-aix.html">RW-50011: linkxlC not found on AIX</a></li>
+    <li><a href="stage-area-check-appdb-does-not-exist.html">Stage Area Check: EBSInstallMedia/AppDB does not exist</a></li>
+  </ul>
+</article>
+</main>
+
+<footer class="site-footer"><div class="wrap">
+  © 2026 Syed Ateeq Ur Rahman. The views here are my own.
+</div></footer>
+</body>
+</html>

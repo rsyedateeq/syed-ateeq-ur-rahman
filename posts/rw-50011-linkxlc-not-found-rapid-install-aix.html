@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RW-50011: linkxlC not found in EBS 12.2 Rapid Install on AIX (System Utilities check) | Syed Ateeq Ur Rahman</title>
+<meta name="description" content="Fix for Oracle E-Business Suite 12.2 Rapid Install error RW-50011 'System Utilities Availability test has returned an error' on IBM AIX, caused by linkxlC (IBM XL C/C++) missing from the PATH.">
+<meta name="author" content="Syed Ateeq Ur Rahman">
+<link rel="canonical" href="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/rw-50011-linkxlc-not-found-rapid-install-aix.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Syed Ateeq Ur Rahman">
+<meta property="og:title" content="RW-50011: linkxlC not found in EBS 12.2 Rapid Install on AIX">
+<meta property="og:description" content="The System Utilities pre-install check failed on AIX. Here's the cause and the one-line fix.">
+<meta property="og:url" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/rw-50011-linkxlc-not-found-rapid-install-aix.html">
+<meta property="og:image" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/img/ebs-12-2/11-check-system-utilities.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html">Syed Ateeq Ur Rahman<span>.</span></a>
+  <nav><a href="../index.html">Posts</a><a href="../about.html">About</a></nav>
+</div></header>
+
+<main class="wrap">
+<article>
+  <div class="meta">EBS 12.2 quick fix · 3 min read</div>
+  <h1>RW-50011: <code>linkxlC</code> not found in EBS 12.2 Rapid Install on AIX</h1>
+  <p class="dek">The System Utilities pre-install check fails even though <code>make</code>, <code>ld</code> and <code>perl</code> are all there.</p>
+  <span class="tag">EBS 12.2</span><span class="tag">AIX</span><span class="tag">Rapid Install</span>
+
+  <h2>The error</h2>
+  <p>During the 12.2 upgrade on IBM AIX, Rapid Install's pre-install checks came back with a red mark on <strong>System Utilities</strong>. Clicking it showed this:</p>
+  <figure>
+    <img src="img/ebs-12-2/11-check-system-utilities.png" alt="System Utilities check output: Unable to locate linkxlC utility in path, RW-50011 error">
+  </figure>
+<pre><code>Checking for linkxlC...
+Unable to locate 'linkxlC' utility in path
+...
+RW-50011: Error: - System Utilities Availability test has returned an error: 1</code></pre>
+  <p>Read the output line by line. <code>make</code>, <code>perl</code>, <code>ld</code> and <code>ar</code> are all found. The only one missing is <code>linkxlC</code>.</p>
+
+  <h2>Why it happens</h2>
+  <p>On AIX, Rapid Install's <code>adchkutl.sh</code> also checks for <code>linkxlC</code>, which comes with the <strong>IBM XL C/C++ compiler</strong>. EBS needs it to relink executables. The compiler installs under <code>/usr/vacpp/bin</code>, and that directory usually isn't in the applications user's <code>PATH</code>.</p>
+
+  <h2>The fix</h2>
+  <p>Check that the compiler is installed and where <code>linkxlC</code> lives:</p>
+<pre><code>$ lslpp -l | grep -i vacpp
+$ ls -l /usr/vacpp/bin/linkxlC</code></pre>
+  <p>If it's there, add the directory to the <code>PATH</code> of the user running Rapid Install, and confirm:</p>
+<pre><code>$ export PATH=$PATH:/usr/vacpp/bin
+$ which linkxlC</code></pre>
+  <p>Then click <strong>Retry</strong> on the pre-install checks screen. If <code>lslpp</code> shows nothing, the compiler isn't installed. Get the XL C/C++ filesets listed in the AIX installation note (Doc ID 1330703.1) installed first.</p>
+  <p>Add the <code>export</code> line to the user's <code>.profile</code> as well. EBS relinks programs later (for example with <code>adadmin</code> and during patching), and those will fail the same way if the path is lost on your next login.</p>
+
+  <div class="callout">
+    <p><strong>Full story</strong></p>
+    <p>This was one of five pre-install checks that failed on my first run. The whole upgrade, screen by screen, is in <a href="ebs-12-2-upgrade-on-aix.html">How I upgraded Oracle E-Business Suite to 12.2 on IBM AIX</a>.</p>
+  </div>
+
+  <h3>Related fixes</h3>
+  <ul>
+    <li><a href="stage-area-check-appdb-does-not-exist.html">Stage Area Check: EBSInstallMedia/AppDB does not exist</a></li>
+    <li><a href="ebs-patch-service-names-check-failed.html">DB service_names check failed: add ebs_patch</a></li>
+    <li><a href="rapid-install-database-name-validation-rac.html">Database Name Validation fails on RAC (SID vs DB_NAME)</a></li>
+    <li><a href="dbua-ora-01000-maximum-open-cursors.html">DBUA fails with ORA-01000: maximum open cursors exceeded</a></li>
+  </ul>
+</article>
+</main>
+
+<footer class="site-footer"><div class="wrap">
+  © 2026 Syed Ateeq Ur Rahman. The views here are my own. Screenshots are from my own work, with host names, paths and users replaced by generic examples.
+</div></footer>
+</body>
+</html>

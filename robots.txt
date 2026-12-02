@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://rsyedateeq.github.io/syed-ateeq-ur-rahman/sitemap.xml
