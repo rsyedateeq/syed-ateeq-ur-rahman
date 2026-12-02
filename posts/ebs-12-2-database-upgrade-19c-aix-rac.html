@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upgrading the Oracle EBS 12.2 Database from 11.2.0.4 to 19c on AIX RAC: Grid, RU, DBUA and CDB | Syed Ateeq Ur Rahman</title>
+<meta name="description" content="A screen-by-screen account of upgrading an Oracle E-Business Suite 12.2 database from 11.2.0.4 to 19c on a two-node IBM AIX RAC: Grid Infrastructure 19c upgrade, Release Updates with opatchauto, DBCA, DBUA, and converting to a pluggable database with txkCreatePDB.pl, including every error along the way.">
+<meta name="author" content="Syed Ateeq Ur Rahman">
+<link rel="canonical" href="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/ebs-12-2-database-upgrade-19c-aix-rac.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Syed Ateeq Ur Rahman">
+<meta property="og:title" content="Upgrading the EBS 12.2 database from 11.2.0.4 to 19c on AIX RAC">
+<meta property="og:description" content="Grid Infrastructure, Release Updates, DBUA and the move to a container database, with every error I hit.">
+<meta property="og:url" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/ebs-12-2-database-upgrade-19c-aix-rac.html">
+<meta property="og:image" content="https://rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/img/ebs-19c/31-dbua-step-timings.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html">Syed Ateeq Ur Rahman<span>.</span></a>
+  <nav><a href="../index.html">Posts</a><a href="../about.html">About</a></nav>
+</div></header>
+
+<main class="wrap">
+<div class="views"><img src="https://hits.sh/rsyedateeq.github.io/syed-ateeq-ur-rahman/posts/ebs-12-2-database-upgrade-19c-aix-rac.svg?view=total&amp;label=Views&amp;color=b4452c" alt="Page views" loading="lazy"></div>
+<article>
+  <div class="meta">EBS 12.2 series · Part 2 · 25 min read</div>
+  <h1>Upgrading the EBS 12.2 database from 11.2.0.4 to 19c on AIX RAC</h1>
+  <p class="dek">Grid Infrastructure, Release Updates, DBUA and the move to a container database, with every error I hit.</p>
+  <span class="tag">Oracle 19c</span><span class="tag">EBS 12.2</span><span class="tag">RAC</span><span class="tag">AIX</span><span class="tag">DBUA</span><span class="tag">Multitenant</span>
+
+  <p>In <a href="ebs-12-2-upgrade-on-aix.html">part 1</a> the applications went to 12.2. The database underneath was still 11.2.0.4, running on Grid Infrastructure 12.1.0.2 on a two-node IBM AIX cluster. Both were well out of premier support, and newer EBS updates need 19c. So the next job was the database.</p>
+
+  <p>This is how it went on the test environment, over about a week. The order matters more than anything else, so I'll keep to it.</p>
+
+  <h2>The notes I worked from</h2>
+  <ul>
+    <li><strong>Doc ID 2552181.1</strong>: Interoperability Notes, EBS 12.2 with Oracle Database 19c. This is the master checklist.</li>
+    <li><strong>Doc ID 2530665.1</strong>: Using Oracle 19c RAC Multitenant (single PDB) with EBS 12.2. I followed its Section 5 to build the container database.</li>
+    <li><strong>Doc ID 2525754.1</strong>: UTL_FILE_DIR and database directories for EBS with 19c.</li>
+  </ul>
+  <p>With 19c, EBS runs as a single pluggable database (PDB) inside a container database (CDB). That's the biggest change from 11g, and most of the steps below exist because of it.</p>
+
+  <h2>The overall order</h2>
+  <ol class="phases">
+    <li>Upgrade Grid Infrastructure from 12.1.0.2 to 19c (dry run first)</li>
+    <li>Install the 19c database software on both nodes</li>
+    <li>Patch Grid and the database home to the latest Release Update</li>
+    <li>Run a full <code>actualize_all</code> online patching cycle on EBS</li>
+    <li>Create an empty RAC container database with DBCA</li>
+    <li>Upgrade the 11.2.0.4 database to 19c with DBUA</li>
+    <li>Post-upgrade fixups, recompile and EBS statistics</li>
+    <li>Convert the upgraded database into a PDB with <code>txkCreatePDB.pl</code></li>
+  </ol>
+
+  <!-- ============================================================ -->
+  <h2>1. Grid Infrastructure: dry run first</h2>
+  <p>19c's <code>gridSetup.sh</code> has a <code>-dryRunForUpgrade</code> option. It runs every check and most of the configuration steps without touching the running cluster. Use it. It found four problems for me that I'd much rather discover on a quiet afternoon than during the outage.</p>
+<pre><code>$ cd /ora0/app/oracle/grid_19c/19.3.0.0.0
+$ ./gridSetup.sh -dryRunForUpgrade</code></pre>
+  <p>On AIX, every Oracle installer starts by asking whether root has run <code>rootpre.sh</code>. Run it as root on each node first, then answer <code>y</code>:</p>
+  <figure>
+    <img src="img/ebs-19c/01-grid-dryrun-command.png" alt="gridSetup.sh -dryRunForUpgrade asking whether rootpre.sh has been run by root">
+  </figure>
+<pre><code># as root, on every node
+# /ora0/app/oracle/grid_19c/19.3.0.0.0/clone/rootpre.sh</code></pre>
+  <figure>
+    <img src="img/ebs-19c/02-grid-upgrade-option.png" alt="Grid Infrastructure 19c installer with Upgrade Oracle Grid Infrastructure selected">
+    <figcaption>The installer detects the existing cluster and offers "Upgrade Oracle Grid Infrastructure".</figcaption>
+  </figure>
+
+  <h3>Problem 1: not enough space in the OCR disk group (INS-43100)</h3>
+  <figure>
+    <img src="img/ebs-19c/06-ins-43100-asm-space.png" alt="INS-43100: free space in the ASM diskgroup is 7.3 GB, at least 20.8 GB required">
+  </figure>
+  <p>The 19c upgrade needs far more room in the disk group that holds the OCR and voting files than 12.1 did: <strong>20.8 GB free, and we had 7.3 GB</strong>. Add disks to that disk group, or resize them, before you go further. This is a storage request, so raise it early.</p>
+
+  <h3>Problem 2: the new Grid home couldn't be created on node 2 (INS-30100 / INS-32060)</h3>
+  <figure>
+    <img src="img/ebs-19c/05-ins-30100-disk-space.png" alt="INS-30100 insufficient disk space and INS-32060 insufficient permissions to create the Grid home on node 2">
+  </figure>
+  <p>The installer copies the Grid home to every node. On the second node the target path either didn't exist with the right owner or the filesystem was too small. Check both on <em>every</em> node, not just the one you run the installer from:</p>
+<pre><code># on each node, as root
+# df -g /ora0
+# mkdir -p /ora0/app/oracle/grid_19c/19.3.0.0.0
+# chown -R grid:oinstall /ora0/app/oracle/grid_19c</code></pre>
+  <p>Error INS-30100 says it needs at least 79 GB in that location, so size the filesystem for that.</p>
+
+  <h3>Problem 3: AIX memory tunables (INS-13016)</h3>
+  <figure>
+    <img src="img/ebs-19c/03-grid-prereq-checks.png" alt="Prerequisite checks flagging AIX virtual memory manager parameters minperm, maxperm, maxclient, page_steal_method, vmm_klock_mode">
+  </figure>
+  <p>The prerequisite checks flagged five AIX virtual memory settings (<code>minperm%</code>, <code>maxperm%</code>, <code>maxclient%</code>, <code>page_steal_method</code>, <code>vmm_klock_mode</code>). We chose <strong>Ignore All</strong>, and the installer asked us to confirm:</p>
+  <figure>
+    <img src="img/ebs-19c/04-ins-13016-ignore-prereqs.png" alt="INS-13016: you have chosen to ignore some of the prerequisites">
+  </figure>
+  <p>Don't ignore these on autopilot. On AIX they affect how memory is shared between the file cache and the database. If your AIX admin hasn't set them deliberately, follow Oracle's recommended values.</p>
+
+  <h3>Problem 4: "Unknown irrecoverable error" (INS-00001)</h3>
+  <figure>
+    <img src="img/ebs-19c/07-ins-00001-permissions.png" alt="INS-00001 Unknown irrecoverable error, OUI-10166 permissions 0755 cannot be set for rootconfig.sh">
+  </figure>
+  <p>The headline is unhelpful, but the summary underneath tells you what happened: the installer couldn't change permissions on <code>crs/config/rootconfig.sh</code> because the file wasn't owned by the user running the installer. That usually means a previous attempt left files owned by root in the new home. Check ownership of the new Grid home on every node, fix it, and retry.</p>
+
+  <h3>The real run</h3>
+  <p>Once the dry run passed, I ran the actual upgrade. Near the end it asks you to run <code>rootupgrade.sh</code> as root, on the local node first, then on the other node, one at a time:</p>
+  <figure>
+    <img src="img/ebs-19c/08-rootupgrade-scripts.png" alt="Execute Configuration Scripts: rootupgrade.sh to be run as root">
+  </figure>
+<pre><code># as root, node 1 first, then node 2
+# /ora0/app/oracle/grid_19c/19.3.0.0.0/rootupgrade.sh</code></pre>
+  <figure>
+    <img src="img/ebs-19c/09-grid-dryrun-success.png" alt="The dry run upgrade of Oracle Grid Infrastructure for a Cluster was successful">
+    <figcaption>The dry run, and then…</figcaption>
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/10-grid-upgrade-success.png" alt="The upgrade of Oracle Grid Infrastructure for a Cluster was successful">
+    <figcaption>…the real thing.</figcaption>
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2>2. Install the 19c database software</h2>
+  <p>Software only, RAC, on both nodes. Again <code>rootpre.sh</code> comes first on AIX:</p>
+<pre><code>$ cd /oracle/app/oracle/product/19.3.0.0.0/dbhome_1
+$ ./runInstaller</code></pre>
+  <figure>
+    <img src="img/ebs-19c/11-db-rootpre-prompt.png" alt="runInstaller asking whether rootpre.sh has been run">
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/12-db-rac-software-only.png" alt="Oracle Database 19c installer with Oracle Real Application Clusters database installation selected">
+    <figcaption>"Set Up Software Only", then a RAC installation across both nodes.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/13-db-install-finish.png" alt="The registration of Oracle Database was successful">
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2>3. Patch everything to the latest Release Update</h2>
+  <p>Don't upgrade into a base 19.3 home. Patch Grid and the database home first, so the upgrade lands on a current release. I went to 19.17 first and then on to 19.19. ETCC (covered in part 1) tells you which extra one-off patches EBS needs on top.</p>
+  <p><strong>Grid</strong> is patched as root with <code>opatchauto</code>, one node at a time. Run it with <code>-analyze</code> first:</p>
+<pre><code># as root
+# /ora0/app/oracle/grid_19c/19.3.0.0.0/OPatch/opatchauto apply 34416665 -analyze
+# /ora0/app/oracle/grid_19c/19.3.0.0.0/OPatch/opatchauto apply 34416665</code></pre>
+  <figure>
+    <img src="img/ebs-19c/14-gi-ru-opatchauto.png" alt="opatchauto apply 34416665 session initiated on the Grid home">
+  </figure>
+  <p>The <strong>database home</strong> RU went on with <code>opatch apply</code>. On AIX, remember the compiler path from part 1, or the relink fails:</p>
+<pre><code>$ export PATH=$PATH:/usr/vacpp/bin
+$ cd 34419443
+$ $ORACLE_HOME/OPatch/opatch apply</code></pre>
+  <figure>
+    <img src="img/ebs-19c/15-db-ru-applied-warnings.png" alt="Patch 34419443 successfully applied, OPatch completed with warnings, ld TOC warnings">
+    <figcaption>"OPatch completed with warnings". Those <code>ld: 0711-773</code> and TOC overflow messages are normal on AIX.</figcaption>
+  </figure>
+  <p>Don't panic at "completed with warnings" on AIX. The linker always prints those. What matters is "successfully applied". The line about a sub-set patch becoming inactive just means the RU already includes an older one-off (Doc ID 2161861.1 explains it).</p>
+  <p>For 19.19, the database RU went on with <code>opatchauto -binary</code>, and the OJVM patch separately with <code>opatch</code>:</p>
+<pre><code>$ $ORACLE_HOME/OPatch/opatchauto apply &lt;stage&gt;/35042068 -binary -oh $ORACLE_HOME
+$ cd &lt;stage&gt;/35050341
+$ $ORACLE_HOME/OPatch/opatch apply</code></pre>
+  <figure>
+    <img src="img/ebs-19c/16-db-1919-opatchauto-binary.png" alt="opatchauto binary patching of the database home with patch 35042068">
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/17-ojvm-applied.png" alt="Patch 35050341 (OJVM) successfully applied">
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2>4. A full online patching cycle on EBS</h2>
+  <p>Before the database upgrade, the interoperability note asks for a complete <code>adop</code> cycle with <code>actualize_all</code>. This rebuilds every object on the patch edition, so no old editions are left for the upgrade to deal with. On a real system this takes hours, so plan for it.</p>
+<pre><code>$ adop phase=prepare,actualize_all
+$ adop phase=finalize finalize_mode=full
+$ adop phase=cutover
+$ adop phase=cleanup cleanup_mode=full</code></pre>
+  <figure>
+    <img src="img/ebs-19c/18-adop-actualize-all.png" alt="adop phase=prepare,actualize_all starting">
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/19-adop-cutover-summary.png" alt="adop cutover summary: all nodes completed successfully">
+    <figcaption>Cutover completed on all four application nodes.</figcaption>
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2>5. Create an empty container database</h2>
+  <p>The plan is to upgrade the 11g database in place to 19c as a non-CDB, then plug it into a new, empty CDB. So the CDB has to exist first. I built it with DBCA: <strong>RAC, admin-managed, advanced configuration</strong>.</p>
+  <figure>
+    <img src="img/ebs-19c/20-dbca-create-as-cdb.png" alt="DBCA Database Identification: Create as Container database, empty, with local undo">
+    <figcaption>"Create as Container database", empty, with local undo for PDBs.</figcaption>
+  </figure>
+  <p>Make the CDB's character set match your EBS database. Ours was <code>AR8MSWIN1256</code>. You can't change it later without a lot of pain.</p>
+
+  <h3>The first attempt failed: ORA-00821</h3>
+  <figure>
+    <img src="img/ebs-19c/21-dbca-ora-00821.png" alt="ORA-00821: Specified value of sga_target 2048M is too small, needs to be at least 17984M; ORA-01078">
+  </figure>
+  <p>I'd left DBCA's default <code>sga_target</code> of 2 GB. With the processes and other parameters an EBS CDB needs, Oracle calculated a minimum of almost 18 GB. Continuing only got me this:</p>
+  <figure>
+    <img src="img/ebs-19c/22-dbca-ora-01034-failed.png" alt="DBCA ORA-01034 ORACLE not available, setup completed with overall status Failed">
+  </figure>
+  <p>I reverted, started DBCA again, and this time set the memory properly on the Configuration Options page:</p>
+  <figure>
+    <img src="img/ebs-19c/23-dbca-sga-settings.png" alt="DBCA memory settings: SGA 20952 MB, PGA 4096 MB">
+    <figcaption>Second attempt: SGA about 20 GB, PGA 4 GB.</figcaption>
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/24-dbca-finish.png" alt="DBCA database creation complete for EBSCDB">
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2>6. The database upgrade with DBUA</h2>
+  <p>First, run the 19c pre-upgrade tool against the 11g database. It writes a report and two fixup scripts, one to run before the upgrade and one after:</p>
+<pre><code>$ $ORACLE_HOME_19C/jdk/bin/java -jar preupgrade.jar FILE DIR &lt;output_dir&gt;
+SQL> @&lt;output_dir&gt;/preupgrade_fixups.sql</code></pre>
+  <figure>
+    <img src="img/ebs-19c/25-preupgrade-tool.png" alt="Pre-upgrade tool output: preupgrade_fixups.sql, postupgrade_fixups.sql, preupgrade.log">
+  </figure>
+  <p>Then start DBUA from the 19c home and choose the EBS database:</p>
+<pre><code>$ cd $ORACLE_HOME/bin
+$ ./dbua</code></pre>
+  <figure>
+    <img src="img/ebs-19c/26-dbua-prereq-checks.png" alt="DBUA prerequisite checks: warnings for OLAP, ACLs, invalid objects, materialized views, APEX">
+    <figcaption>Read every warning. Each one is a step in the interoperability note.</figcaption>
+  </figure>
+  <p>On the options page I kept <strong>parallel upgrade, recompile invalid objects and time zone upgrade</strong> on. For recovery I chose "I have my own backup and restore strategy", because we had a recent full RMAN backup taken just before.</p>
+  <figure>
+    <img src="img/ebs-19c/27-dbua-summary.png" alt="DBUA summary: source 11.2.0.4, target 19.0.0.0, both RAC instances">
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/28-dbua-progress.png" alt="DBUA upgrading database from 11.2.0.4 to 19.0.0.0, 29 percent">
+  </figure>
+
+  <h3>"There were 344 execution errors"</h3>
+  <p>Partway through, DBUA stopped with this:</p>
+  <figure>
+    <img src="img/ebs-19c/29-dbua-344-errors.png" alt="DBUA warning: There were 344 execution errors found after recompilation on the CDB$ROOT container">
+  </figure>
+  <p>It looks alarming, but it's a warning about <em>recompilation</em>, not the upgrade itself. Click OK and let it finish, then look at <code>UTL_RECOMP_ERRORS</code> and compare the invalid objects with the list you took before the upgrade. You did take one, right?</p>
+<pre><code>-- before the upgrade
+SQL> create table invalid_before as
+     select owner, object_name, object_type from dba_objects where status = 'INVALID';
+
+-- after
+SQL> select count(*) from utl_recomp_errors;
+SQL> select owner, object_name, object_type from dba_objects where status = 'INVALID'
+     minus
+     select owner, object_name, object_type from invalid_before;</code></pre>
+  <figure>
+    <img src="img/ebs-19c/30-dbua-results.png" alt="DBUA Upgrade Results: database upgraded from 11.2.0.4 to 19.0.0.0, both instances active">
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/31-dbua-step-timings.png" alt="DBUA step timings: components 1:34, recompile 2:22, total 4:15:59">
+    <figcaption>Total upgrade time 4 hours 16 minutes, and more than half of it was recompiling invalid objects.</figcaption>
+  </figure>
+  <p>That timing breakdown is worth knowing for your production plan. The upgrade of the components took 1½ hours. <strong>Recompiling took 2 h 22 min.</strong> Cleaning up invalid objects before you start pays off directly.</p>
+
+  <!-- ============================================================ -->
+  <h2>7. Post-upgrade work</h2>
+  <p>Run the post-upgrade fixups the pre-upgrade tool generated:</p>
+<pre><code>SQL> @&lt;output_dir&gt;/postupgrade_fixups.sql</code></pre>
+  <figure>
+    <img src="img/ebs-19c/32-postupgrade-fixups.png" alt="Post-upgrade fixups summary: most remedied, dir_symlinks needs manual fixup">
+    <figcaption>Most items fixed automatically. <code>dir_symlinks</code> needs a manual fix (directory objects that point to symbolic links).</figcaption>
+  </figure>
+  <p>Then a full recompile. This is where I hit the most ordinary error of the whole project:</p>
+  <figure>
+    <img src="img/ebs-19c/35-sqlplus-not-found.png" alt="ksh: sqlplus: not found, fixed by exporting PATH with ORACLE_HOME/bin">
+    <figcaption><code>ksh: sqlplus: not found</code>. The new home's <code>bin</code> wasn't on the <code>PATH</code> yet.</figcaption>
+  </figure>
+<pre><code>$ export ORACLE_HOME=/oracle/app/oracle/product/19.3.0.0.0/dbhome_1
+$ export PATH=$ORACLE_HOME/bin:$PATH
+$ sqlplus "/ as sysdba" @$ORACLE_HOME/rdbms/admin/utlrp.sql</code></pre>
+  <figure>
+    <img src="img/ebs-19c/33-utlrp-errors.png" alt="utlrp output: objects with errors 1036, errors during recompilation 345">
+  </figure>
+  <p>Finally, EBS needs its own statistics gathered on the upgraded dictionary, in restricted mode:</p>
+<pre><code>SQL> alter system enable restricted session;
+SQL> @$APPL_TOP/admin/adstats.sql
+SQL> alter system disable restricted session;</code></pre>
+  <figure>
+    <img src="img/ebs-19c/34-adstats.png" alt="Running adstats.sql in restricted session on the 19c database">
+  </figure>
+
+  <!-- ============================================================ -->
+  <h2>8. Plugging the database into the CDB</h2>
+  <p>At this point you have a 19c non-CDB. EBS ships a script, <code>txkCreatePDB.pl</code>, that converts it into a PDB inside the CDB you created in step 5. It shuts the old database down, describes it as XML, plugs it in and saves the PDB state.</p>
+<pre><code>$ cd $ORACLE_HOME/appsutil
+$ . ./txkSetCfgCDB.env dboraclehome=$ORACLE_HOME
+$ export ORACLE_SID=EBSCDB1
+$ perl $ORACLE_HOME/appsutil/bin/txkCreatePDB.pl \
+       -dboraclehome=$ORACLE_HOME \
+       -outdir=$ORACLE_HOME/appsutil/log \
+       -cdbsid=EBSCDB1 -pdbsid=EBSDB \
+       -dbuniquename=EBSCDB -servicetype=onpremise</code></pre>
+  <figure>
+    <img src="img/ebs-19c/36-txkcreatepdb-command.png" alt="Running txkCreatePDB.pl with the CDB SID, PDB SID and unique name">
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/37-noncdb-shutdown.png" alt="txkCreatePDB.pl: non-CDB database is shut down, proceeding further">
+  </figure>
+  <p>It then asks you to map each of the old database's data file locations ("data tops") to where they'll live under the PDB. On ASM, with the files staying where they are, you just confirm each one:</p>
+  <figure>
+    <img src="img/ebs-19c/38-data-tops-mapping.png" alt="txkCreatePDB.pl prompting for non-CDB and PDB data tops">
+  </figure>
+  <figure>
+    <img src="img/ebs-19c/39-pdb-state-saved.png" alt="txkCreatePDB.pl: PDB state saved successfully, exit status 0">
+    <figcaption>"PDB state saved successfully", and EBS now runs as a PDB.</figcaption>
+  </figure>
+
+  <h3>What's left after the PDB conversion</h3>
+  <p>The remaining steps are well documented in Doc ID 2530665.1, so I'll only list them:</p>
+  <ul>
+    <li><strong>Listener and TNS:</strong> run <code>txkGenCDBTnsAdmin.pl</code> on each RAC node, and set <code>local_listener</code> per instance.</li>
+    <li><strong>UTL_FILE_DIR:</strong> 19c no longer allows it as an init parameter. EBS keeps the values in its own tables and maps them to directory objects (<code>txkCfgUtlfileDir.pl</code>, Doc ID 2525754.1). Make sure <code>s_applptmp</code> on the application tier matches one of them, or AutoConfig fails.</li>
+    <li><strong>AutoConfig on the database tier,</strong> sourcing the PDB environment file, then on every application node.</li>
+  </ul>
+
+  <hr>
+  <h2>If I did it again</h2>
+  <p><strong>Always run <code>-dryRunForUpgrade</code> first.</strong> Four of my Grid problems showed up there instead of during the outage.</p>
+  <p><strong>Ask for storage early.</strong> The OCR disk group needs 20 GB+ free and the new Grid home about 80 GB per node. Storage requests take longer than any patch.</p>
+  <p><strong>Size the CDB's memory yourself.</strong> DBCA's defaults are far too small for EBS.</p>
+  <p><strong>Clean up invalid objects before the upgrade.</strong> Recompilation was more than half of our 4-hour DBUA run.</p>
+  <p><strong>Set your <code>PATH</code> every time you switch homes.</strong> Old home, new home, Grid home: most of the time I lost went on small things like this.</p>
+
+  <p><em>Next up: EBS 12.2.12 with adop, including the evening the workers failed on <code>ECXCOBJ.sql</code>.</em></p>
+</article>
+</main>
+
+<footer class="site-footer"><div class="wrap">
+  © 2026 Syed Ateeq Ur Rahman. The views here are my own. Screenshots are from my own work, with host names, paths and users replaced by generic examples.
+</div></footer>
+</body>
+</html>
